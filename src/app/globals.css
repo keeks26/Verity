@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-crimson-pro), ui-serif, Georgia, serif;
+
+  --color-paper: #ffffff;
+  --color-ink: #000000;
+  --color-mist: #b3c3cf;
+  --color-lime: #e9ee7a;
+}
+
+html {
+  scroll-behavior: smooth;
+}
