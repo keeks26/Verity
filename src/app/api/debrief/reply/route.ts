@@ -3,10 +3,35 @@ import { getBriefing } from "@/lib/news/briefing";
 import { isTopic, TOPICS, type Topic } from "@/lib/news/topics";
 
 const BASE_URL = "https://codex-everywhere.com/v1";
-// gpt-6-sol is flagged by Codex Everywhere as degraded on its Plus pool; 6.1 is the same tier without the warning.
-const DEFAULT_MODEL = "gpt-6.1-sol";
+// Sol only. gpt-6-sol is flagged by Codex Everywhere as degraded on its Plus pool; 6.1 is the same tier without the warning.
+const MODEL = "gpt-6.1-sol";
 const MAX_TURNS = 30;
 const MAX_TURN_CHARS = 2_000;
+// Web search adds citations like "([site.com](https://…))" or "([a.com](…), [b.com](…))" to the text no
+// matter what the instructions say. URLs can contain parentheses, so they match lazily up to the closer.
+const CITATION = /\s*\(\s*\[[^\]\n]*\]\(\S*?\)(?:\s*[,;]\s*\[[^\]\n]*\]\(\S*?\))*\s*\)/g;
+const LINK = /\[([^\]\n]*)\]\(\S*?\)/g;
+const COMPLETE_LINK = /^\[[^\]\n]*\]\(\S*?\)/;
+const LONGEST_LINK = 600;
+
+function isPending(text: string, start: number): boolean {
+  return text.length - start < LONGEST_LINK && !text.includes("\n", start);
+}
+
+/**
+ * Splits streamed text into what can be spoken now and a citation or link that may still be arriving.
+ * A citation is held whole until its closing parenthesis arrives, so it never reaches speech half-removed.
+ */
+function speakable(raw: string): [ready: string, held: string] {
+  const text = raw.replace(CITATION, "");
+  const citation = text.search(/\(\s*\[/);
+  let cut = text.length;
+  if (citation !== -1 && isPending(text, citation)) cut = citation;
+  else if (text.endsWith("(")) cut -= 1;
+  const bracket = text.lastIndexOf("[", cut - 1);
+  if (bracket !== -1 && isPending(text, bracket) && !COMPLETE_LINK.test(text.slice(bracket, cut))) cut = bracket;
+  return [text.slice(0, cut).replace(LINK, "$1"), text.slice(cut)];
+}
 
 type Turn = { role: "user" | "assistant"; text: string };
 
@@ -46,7 +71,7 @@ export async function POST(request: Request) {
     headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
     signal: request.signal,
     body: JSON.stringify({
-      model: process.env.VERITY_MODEL ?? DEFAULT_MODEL,
+      model: MODEL,
       // Without explicit instructions Codex Everywhere falls back to Codex's coding-agent prompt.
       instructions: debriefInstructions(await getBriefing(), chosen, Date.now()),
       input,
@@ -65,10 +90,11 @@ export async function POST(request: Request) {
     return Response.json({ error: `Verity couldn't think of a reply (provider returned ${upstream.status}).` }, { status: 502 });
   }
 
-  // Server-sent events in, plain text deltas out.
+  // Server-sent events in, plain text deltas out, without web-search citations.
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffered = "";
+  let held = "";
   const text = upstream.body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
@@ -83,13 +109,20 @@ export async function POST(request: Request) {
             .join("\n");
           if (!data || data === "[DONE]") continue;
           const parsed = JSON.parse(data) as { type?: string; delta?: string; error?: { message?: string }; response?: { error?: { message?: string } } };
-          if (parsed.type === "response.output_text.delta" && parsed.delta) controller.enqueue(encoder.encode(parsed.delta));
-          else if (parsed.type === "error" || parsed.type === "response.failed") {
+          if (parsed.type === "response.output_text.delta" && parsed.delta) {
+            const [ready, rest] = speakable(held + parsed.delta);
+            held = rest;
+            if (ready) controller.enqueue(encoder.encode(ready));
+          } else if (parsed.type === "error" || parsed.type === "response.failed") {
             const message = parsed.error?.message ?? parsed.response?.error?.message ?? "The reply failed.";
             controller.error(new Error(message));
             return;
           }
         }
+      },
+      flush(controller) {
+        const rest = held.replace(CITATION, "").replace(LINK, "$1");
+        if (rest) controller.enqueue(encoder.encode(rest));
       },
     }),
   );
