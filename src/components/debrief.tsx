@@ -18,10 +18,8 @@ const STATUS_LINE: Record<Exclude<DebriefStatus, "loading">, string> = {
 type DebriefProps = { greeting: string; dateLabel: string | null; className: string };
 
 export function Debrief({ greeting, dateLabel, className }: DebriefProps) {
-  const { status, loadProgress, error, captions, start, end, levels } = useVoiceDebrief();
+  const { status, loadProgress, error, heard, start, end, levels } = useVoiceDebrief();
   const [topics, setTopics] = useState<Topic[]>([...TOPICS]);
-  const lastVerity = captions.findLast((caption) => caption.speaker === "verity");
-  const lastYou = captions.at(-1)?.speaker === "you" ? captions.at(-1) : undefined;
 
   function toggle(topic: Topic) {
     setTopics((current) => (current.includes(topic) ? current.filter((t) => t !== topic) : [...current, topic]));
@@ -51,13 +49,8 @@ export function Debrief({ greeting, dateLabel, className }: DebriefProps) {
           <VoiceOrb levels={levels} />
         </div>
 
-        <div className="min-h-28 max-w-3xl" aria-live="polite">
-          {lastVerity && (
-            <p className="font-serif text-[clamp(1.4rem,2.3vw,1.9rem)] font-light leading-[1.15] tracking-[-0.03em] line-clamp-3">
-              {lastVerity.text}
-            </p>
-          )}
-          {lastYou && <p className="mt-3 text-[15px] text-white/60">You: {lastYou.text}</p>}
+        <div className="min-h-8 max-w-3xl">
+          {heard && <p className="text-[15px] text-white/60">You: {heard}</p>}
         </div>
 
         {status === "idle" && (

@@ -8,8 +8,6 @@ import type { SpeechToText } from "./speech-to-text";
 
 export type DebriefStatus = "idle" | "loading" | "listening" | "thinking" | "speaking";
 
-export type Caption = { speaker: "verity" | "you"; text: string };
-
 export type VoiceLevels = { agent: number; user: number };
 
 type Turn = { role: "user" | "assistant"; text: string };
@@ -33,7 +31,6 @@ const VAD_ASSETS = "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/
 const BARGE_IN_PROBABILITY = 0.85;
 const BARGE_IN_FRAMES = 8; // About 250 ms of confident speech; Silero v5 frames are 32 ms.
 const SENTENCE_END = /[.!?…]["')\]]?\s+/;
-const CAPTIONS_KEPT = 6;
 const SILENT: VoiceLevels = { agent: 0, user: 0 };
 
 function loudness(frame: Float32Array): number {
@@ -50,18 +47,11 @@ export function useVoiceDebrief() {
   const [status, setStatus] = useState<DebriefStatus>("idle");
   const [loadProgress, setLoadProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [captions, setCaptions] = useState<Caption[]>([]);
+  // The listener's last transcript, so she can check what Verity heard. Verity's replies are spoken, never shown.
+  const [heard, setHeard] = useState<string | null>(null);
   // Models stay loaded between debriefs; only the first one downloads them.
   const engine = useRef<Engine | null>(null);
   const session = useRef<Session | null>(null);
-
-  const showCaption = useCallback((speaker: Caption["speaker"], text: string, continuing: boolean) => {
-    setCaptions((previous) => {
-      const last = previous.at(-1);
-      if (continuing && last?.speaker === speaker) return [...previous.slice(0, -1), { speaker, text }];
-      return [...previous.slice(-(CAPTIONS_KEPT - 1)), { speaker, text }];
-    });
-  }, []);
 
   const respond = useCallback(
     async (current: Session, { tts }: Engine) => {
@@ -90,7 +80,7 @@ export function useVoiceDebrief() {
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          showCaption("verity", (spoken += value), spoken.length > value.length);
+          spoken += value;
           unsaid += value;
           // Speak each sentence as soon as it's complete instead of waiting for the whole reply.
           for (let end = SENTENCE_END.exec(unsaid); end; end = SENTENCE_END.exec(unsaid)) {
@@ -118,7 +108,7 @@ export function useVoiceDebrief() {
         setStatus("listening");
       }
     },
-    [showCaption],
+    [],
   );
 
   const interrupt = useCallback((current: Session, { tts }: Engine) => {
@@ -146,7 +136,7 @@ export function useVoiceDebrief() {
           return;
         }
         current.turns.push({ role: "user", text });
-        showCaption("you", text, false);
+        setHeard(text);
         await respond(current, models);
       } catch (err) {
         if (session.current !== current) return;
@@ -154,7 +144,7 @@ export function useVoiceDebrief() {
         setStatus("listening");
       }
     },
-    [respond, showCaption],
+    [respond],
   );
 
   const end = useCallback(() => {
@@ -173,7 +163,7 @@ export function useVoiceDebrief() {
       const current: Session = { topics, turns: [], vad: null, reply: null, userLevel: 0, confidentFrames: 0, ignoreSegment: false };
       session.current = current;
       setError(null);
-      setCaptions([]);
+      setHeard(null);
       try {
         if (!engine.current) {
           setStatus("loading");
@@ -254,5 +244,5 @@ export function useVoiceDebrief() {
     return { agent: engine.current.tts.level(), user: current.userLevel };
   }, []);
 
-  return { status, loadProgress, error, captions, start, end, levels };
+  return { status, loadProgress, error, heard, start, end, levels };
 }
