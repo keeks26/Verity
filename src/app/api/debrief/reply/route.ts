@@ -33,6 +33,17 @@ function speakable(raw: string): [ready: string, held: string] {
   return [text.slice(0, cut).replace(LINK, "$1"), text.slice(cut)];
 }
 
+/** The listener's IANA time zone, for story times she can relate to; UTC when missing or unknown. */
+function timeZoneOf(value: unknown): string {
+  if (typeof value !== "string") return "UTC";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return value;
+  } catch {
+    return "UTC";
+  }
+}
+
 type Turn = { role: "user" | "assistant"; text: string };
 
 function isTurn(value: unknown): value is Turn {
@@ -57,7 +68,7 @@ export async function POST(request: Request) {
   }
 
   const body: unknown = await request.json().catch(() => null);
-  const { topics, turns } = (body ?? {}) as { topics?: unknown; turns?: unknown };
+  const { topics, turns, timeZone } = (body ?? {}) as { topics?: unknown; turns?: unknown; timeZone?: unknown };
   const chosen: Topic[] = Array.isArray(topics) && topics.length > 0 ? topics.filter(isTopic) : [...TOPICS];
   if (chosen.length === 0 || !Array.isArray(turns) || !turns.every(isTurn)) {
     return Response.json({ error: "Expected topics and the conversation so far." }, { status: 400 });
@@ -73,7 +84,7 @@ export async function POST(request: Request) {
     body: JSON.stringify({
       model: MODEL,
       // Without explicit instructions Codex Everywhere falls back to Codex's coding-agent prompt.
-      instructions: debriefInstructions(await getBriefing(), chosen, Date.now()),
+      instructions: debriefInstructions(await getBriefing(), chosen, Date.now(), timeZoneOf(timeZone)),
       input,
       stream: true,
       store: false,

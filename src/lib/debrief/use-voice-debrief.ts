@@ -75,7 +75,11 @@ export function useVoiceDebrief() {
         const response = await fetch("/api/debrief/reply", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ topics: current.topics, turns: current.turns }),
+          body: JSON.stringify({
+            topics: current.topics,
+            turns: current.turns,
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          }),
           signal: controller.signal,
         });
         if (!response.ok || !response.body) {
